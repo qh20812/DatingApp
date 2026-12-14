@@ -1,0 +1,490 @@
+openapi: 3.1.0
+
+info:
+  title: DatingApp API
+  version: 0.1.0
+  description: |
+    Nguồn sự thật duy nhất cho API mà web (Next.js) và mobile (Flutter) cùng dùng.
+    Quy tắc: sửa file này TRƯỚC khi sửa server hoặc client. Sinh client từ đây,
+    không viết tay kiểu dữ liệu trùng lặp ở hai nơi.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development
+
+tags:
+  - name: system
+  - name: auth
+  - name: profiles
+  - name: discovery
+  - name: matches
+  - name: safety
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      summary: Health check
+      operationId: getHealth
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Đăng ký bằng email
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Đã tạo tài khoản
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "409":
+          description: Email đã tồn tại
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Đăng nhập
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "401":
+          description: Sai thông tin đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /profiles/me:
+    get:
+      tags: [profiles]
+      summary: Hồ sơ của tôi
+      operationId: getMyProfile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Hồ sơ hiện tại
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+    patch:
+      tags: [profiles]
+      summary: Cập nhật hồ sơ của tôi
+      operationId: updateMyProfile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileUpdate"
+      responses:
+        "200":
+          description: Hồ sơ sau cập nhật
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+
+  /discover:
+    get:
+      tags: [discovery]
+      summary: Danh sách ứng viên để lướt
+      operationId: discover
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        "200":
+          description: Ứng viên đã lọc theo preference và block
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/DiscoverCandidate"
+
+  /likes:
+    post:
+      tags: [matches]
+      summary: Like hoặc pass một hồ sơ
+      operationId: createLike
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LikeRequest"
+      responses:
+        "200":
+          description: Kết quả like
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LikeResult"
+
+  /matches:
+    get:
+      tags: [matches]
+      summary: Danh sách match của tôi
+      operationId: listMatches
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Các match đang hoạt động
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Match"
+
+  /matches/{matchId}/messages:
+    parameters:
+      - name: matchId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [matches]
+      summary: Tin nhắn trong một match
+      operationId: listMessages
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: before
+          in: query
+          description: Con trỏ phân trang (message id)
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Tin nhắn, mới nhất trước
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Message"
+        "403":
+          description: Không thuộc match này
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      tags: [matches]
+      summary: Gửi tin nhắn
+      operationId: sendMessage
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendMessageRequest"
+      responses:
+        "201":
+          description: Tin nhắn đã gửi
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "403":
+          description: Bị block hoặc không thuộc match
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /blocks:
+    post:
+      tags: [safety]
+      summary: Block một người dùng
+      operationId: blockUser
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BlockRequest"
+      responses:
+        "204":
+          description: Đã block
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          examples: [ok]
+
+    RegisterRequest:
+      type: object
+      required: [email, password, birthDate, displayName]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+        birthDate:
+          type: string
+          format: date
+          description: Phải đủ 18 tuổi (age gate)
+        displayName:
+          type: string
+          minLength: 2
+          maxLength: 40
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+
+    AuthTokens:
+      type: object
+      required: [accessToken, refreshToken, userId]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        userId:
+          type: string
+
+    Profile:
+      type: object
+      required: [id, displayName, birthDate, photos, preferences]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        bio:
+          type: string
+          maxLength: 500
+        birthDate:
+          type: string
+          format: date
+        photos:
+          type: array
+          maxItems: 6
+          items:
+            type: string
+            format: uri
+        preferences:
+          $ref: "#/components/schemas/Preferences"
+
+    ProfileUpdate:
+      type: object
+      properties:
+        displayName:
+          type: string
+          minLength: 2
+          maxLength: 40
+        bio:
+          type: string
+          maxLength: 500
+        photos:
+          type: array
+          maxItems: 6
+          items:
+            type: string
+            format: uri
+        preferences:
+          $ref: "#/components/schemas/Preferences"
+
+    Preferences:
+      type: object
+      properties:
+        minAge:
+          type: integer
+          minimum: 18
+          maximum: 99
+        maxAge:
+          type: integer
+          minimum: 18
+          maximum: 99
+        maxDistanceKm:
+          type: integer
+          minimum: 1
+          maximum: 500
+        showMe:
+          type: string
+          enum: [women, men, everyone]
+
+    DiscoverCandidate:
+      type: object
+      required: [id, displayName, age, photos]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        age:
+          type: integer
+        distanceKm:
+          type: number
+        bio:
+          type: string
+        photos:
+          type: array
+          items:
+            type: string
+            format: uri
+
+    LikeRequest:
+      type: object
+      required: [targetUserId, action]
+      properties:
+        targetUserId:
+          type: string
+        action:
+          type: string
+          enum: [like, pass]
+
+    LikeResult:
+      type: object
+      required: [matched]
+      properties:
+        matched:
+          type: boolean
+        matchId:
+          type: string
+          nullable: true
+
+    Match:
+      type: object
+      required: [id, otherUser, createdAt]
+      properties:
+        id:
+          type: string
+        otherUser:
+          $ref: "#/components/schemas/DiscoverCandidate"
+        createdAt:
+          type: string
+          format: date-time
+        lastMessage:
+          $ref: "#/components/schemas/Message"
+
+    Message:
+      type: object
+      required: [id, matchId, senderId, body, sentAt]
+      properties:
+        id:
+          type: string
+        matchId:
+          type: string
+        senderId:
+          type: string
+        body:
+          type: string
+          maxLength: 2000
+        sentAt:
+          type: string
+          format: date-time
+        readAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    SendMessageRequest:
+      type: object
+      required: [body]
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 2000
+
+    BlockRequest:
+      type: object
+      required: [targetUserId]
+      properties:
+        targetUserId:
+          type: string
+        reason:
+          type: string
+          maxLength: 200
+
+    Problem:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          examples: [invalid_credentials]
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
