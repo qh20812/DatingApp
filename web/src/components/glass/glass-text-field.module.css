@@ -1,0 +1,71 @@
+.wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+}
+
+.input {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 var(--space-lg);
+  border: 1px solid var(--glass-thin-border);
+  border-radius: var(--radius-xl);
+  background: var(--glass-thin-fill);
+  color: var(--color-text);
+  font-family: var(--font-family-web);
+  font-size: var(--font-size-md);
+  line-height: var(--font-line-height-normal);
+  -webkit-backdrop-filter: blur(var(--glass-thin-blur))
+    saturate(var(--glass-thin-saturate));
+  backdrop-filter: blur(var(--glass-thin-blur))
+    saturate(var(--glass-thin-saturate));
+  box-shadow: inset 0 1px 0 var(--glass-thin-highlight);
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-easing-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-easing-standard);
+}
+
+.input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--color-focus-ring);
+  box-shadow:
+    inset 0 1px 0 var(--glass-thin-highlight),
+    0 0 0 3px color-mix(in srgb, var(--color-focus-ring) 20%, transparent);
+}
+
+.input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+@supports not (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
+  .input {
+    background: var(--color-surface);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .input {
+    background: var(--color-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .input {
+    transition: none;
+  }
+}

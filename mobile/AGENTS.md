@@ -14,7 +14,8 @@
 ```
 lib/
 ├── main.dart          # entrypoint, chỉ dựng app + router
-├── app/               # theme, router, cấu hình
+├── app/               # router, cấu hình
+├── design/            # tokens.dart (SINH TỰ ĐỘNG, không sửa tay) + app_theme.dart + widgets/ (glass primitives)
 ├── features/<name>/   # mỗi feature: screen, widget, state, repository
 ├── core/              # http client, storage, result types
 └── api/               # client sinh từ contracts/openapi.yaml (không sửa tay)
@@ -22,6 +23,7 @@ lib/
 
 - Không để logic gọi API trong widget; đặt ở repository/service.
 - Đặt tên theo domain trong `GLOSSARY.md` (match, conversation, preference…), không dùng từ đồng nghĩa tuỳ hứng.
+- Style: dùng `Theme.of(context)` + `AppTheme` và token trong `lib/design/tokens.dart` (không hardcode màu rời rạc, không thêm styling framework/CSS package). Phong cách **glass iOS** (ADR 0008): dùng primitive trong `lib/design/widgets/` (`AppBackground`, `GlassContainer`, `GlassCard`, `GlassButton`, `GlassTextField`, `GlassNavBar`, `GlassTabBar`, `showGlassModal`/`showGlassSheet`); fallback surface đặc khi `solid: true`/high contrast; tôn trọng reduced motion. Đổi token: sửa `design/tokens.json` ở gốc repo rồi chạy `node design/build-tokens.mjs`; không sửa tay `lib/design/tokens.dart`.
 
 ## Kiểm tra
 

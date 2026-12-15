@@ -1,0 +1,98 @@
+.navWrap {
+  position: sticky;
+  top: var(--space-lg);
+  z-index: 100;
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--space-lg);
+}
+
+.navBar {
+  display: flex;
+  width: 100%;
+  max-width: 1120px;
+  align-items: center;
+  gap: var(--space-lg);
+  padding: var(--space-sm) var(--space-lg);
+  border-radius: var(--radius-full);
+}
+
+.brand {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: var(--font-tracking-tight);
+  color: var(--color-text);
+}
+
+.links {
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-left: auto;
+}
+
+.tabWrap {
+  display: flex;
+  justify-content: center;
+}
+
+.tabBar {
+  display: flex;
+  gap: var(--space-xs);
+  padding: var(--space-xs);
+  border-radius: var(--radius-full);
+}
+
+.tabItem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-lg);
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-easing-standard),
+    color var(--motion-duration-fast) var(--motion-easing-standard),
+    transform var(--motion-duration-fast) var(--motion-easing-standard);
+}
+
+.tabItem:hover {
+  background: var(--glass-thin-fill);
+  color: var(--color-text);
+}
+
+.tabItem:active {
+  transform: scale(0.97);
+}
+
+.tabItemActive {
+  background: var(--glass-regular-fill);
+  color: var(--color-text);
+  box-shadow: inset 0 1px 0 var(--glass-regular-highlight);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabItem {
+    transition: none;
+  }
+
+  .tabItem:active {
+    transform: none;
+  }
+}

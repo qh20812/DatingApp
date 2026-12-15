@@ -2,11 +2,19 @@ openapi: 3.1.0
 
 info:
   title: DatingApp API
-  version: 0.1.0
+  version: 0.2.0
   description: |
-    Nguồn sự thật duy nhất cho API mà web (Next.js) và mobile (Flutter) cùng dùng.
-    Quy tắc: sửa file này TRƯỚC khi sửa server hoặc client. Sinh client từ đây,
-    không viết tay kiểu dữ liệu trùng lặp ở hai nơi.
+    Nguồn sự thật duy nhất cho API của DatingApp:
+    - User API (security `bearerAuth`) cho mobile Android — client duy nhất của người dùng thường.
+    - Admin API (tag `admin`, security `adminAuth`) cho web admin — nơi Moderator/Super admin làm việc.
+    Web dành cho người dùng chỉ là landing page tĩnh, không gọi API này.
+
+    Quy tắc: sửa file này TRƯỚC khi sửa server hoặc client. Sinh client Dart (mobile)
+    và client TS (web admin) từ contract, không viết tay kiểu dữ liệu trùng lặp.
+
+    Realtime (Message mới, Read receipt, Match mới, typing, presence) đẩy qua WebSocket,
+    mô tả bằng extension `x-websocket`; mọi thay đổi vẫn được lưu trước khi đẩy sự kiện và
+    REST vẫn là nguồn lịch sử/đồng bộ khi client offline.
 
 servers:
   - url: http://localhost:8080
@@ -15,10 +23,14 @@ servers:
 tags:
   - name: system
   - name: auth
+  - name: account
   - name: profiles
   - name: discovery
+  - name: swipes
   - name: matches
   - name: safety
+  - name: admin
+    description: Admin API cho web admin (Moderator, Super admin)
 
 paths:
   /health:
@@ -38,6 +50,9 @@ paths:
     post:
       tags: [auth]
       summary: Đăng ký bằng email
+      description: |
+        Tạo Account và Profile tương ứng (1:1). Yêu cầu đủ 18 tuổi tại thời điểm đăng ký.
+        Profile mới có Preference mặc định (18–99 tuổi, 100 km, cả ba Gender) và chưa có Photo/Location.
       operationId: register
       requestBody:
         required: true
@@ -58,11 +73,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
 
   /auth/login:
     post:
       tags: [auth]
       summary: Đăng nhập
+      description: Tạo một Session mới (nhiều Session song song được phép).
       operationId: login
       requestBody:
         required: true
@@ -83,6 +101,73 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "403":
+          description: Account bị Suspension hoặc đã xoá
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Làm mới token
+      description: |
+        Refresh token được xoay vòng mỗi lần gọi (TTL 30 ngày); trả về cặp token mới.
+        Dùng lại refresh token cũ sẽ thu hồi cả Session.
+      operationId: refreshTokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: Token mới
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "401":
+          description: Refresh token không hợp lệ, hết hạn hoặc đã bị thu hồi
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Đăng xuất
+      description: Thu hồi Session hiện tại (các Session khác vẫn hoạt động).
+      operationId: logout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "204":
+          description: Đã thu hồi Session
+
+  /accounts/me:
+    delete:
+      tags: [account]
+      summary: Tự xoá Account
+      description: |
+        Xoá mềm vĩnh viễn: Account không thể đăng nhập/khôi phục, mọi Session bị thu hồi,
+        Profile biến mất khỏi Discover, mọi Match đang có bị kết thúc, asset Photo bị xoá
+        trên Cloudinary; dữ liệu được giữ ẩn cho an toàn/vận hành và email không thể đăng ký lại.
+      operationId: deleteMyAccount
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Đã xoá Account
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 
   /profiles/me:
     get:
@@ -98,9 +183,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Profile"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
     patch:
       tags: [profiles]
       summary: Cập nhật hồ sơ của tôi
+      description: birthDate là bất biến; Photo quản lý qua các endpoint riêng bên dưới.
       operationId: updateMyProfile
       security:
         - bearerAuth: []
@@ -117,11 +205,169 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Profile"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /profiles/me/location:
+    put:
+      tags: [profiles]
+      summary: Cập nhật Location hiện tại
+      description: |
+        Toạ độ chỉ dùng nội bộ để tính Distance (làm tròn tới 1 km) và không bao giờ
+        được trả cho Profile khác.
+      operationId: updateMyLocation
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocationRequest"
+      responses:
+        "204":
+          description: Đã cập nhật Location
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /profiles/me/photos:
+    post:
+      tags: [profiles]
+      summary: Upload Photo
+      description: |
+        Server nhận file, đẩy lên Cloudinary (API secret chỉ nằm ở server) và trả Photo mới.
+        Mỗi Profile tối đa 6 Photo; Photo đầu tiên trong danh sách là ảnh chính.
+      operationId: uploadPhoto
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: Photo đã upload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Photo"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Đã đủ 6 Photo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /profiles/me/photos/order:
+    put:
+      tags: [profiles]
+      summary: Sắp xếp lại Photo
+      description: Thứ tự mới của toàn bộ Photo hiện có; phần tử đầu tiên là ảnh chính.
+      operationId: reorderPhotos
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PhotoOrderRequest"
+      responses:
+        "200":
+          description: Danh sách Photo theo thứ tự mới
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PhotoList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /profiles/me/photos/{photoId}:
+    parameters:
+      - name: photoId
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      tags: [profiles]
+      summary: Gỡ Photo
+      description: Gỡ Photo khỏi Profile và xoá asset tương ứng trên Cloudinary.
+      operationId: deletePhoto
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Đã gỡ Photo
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /profiles/me/pause:
+    post:
+      tags: [profiles]
+      summary: Pause Profile
+      description: |
+        Tạm ẩn khỏi Discover của người khác, không nhận và không tạo Swipe mới;
+        Match và Message hiện có vẫn hoạt động bình thường. Có thể Resume để trở lại.
+      operationId: pauseMyProfile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Hồ sơ ở trạng thái Pause
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /profiles/me/resume:
+    post:
+      tags: [profiles]
+      summary: Resume Profile
+      description: Kết thúc Pause để Profile trở lại Discover và Swipe được bình thường.
+      operationId: resumeMyProfile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Hồ sơ đang hoạt động trở lại
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 
   /discover:
     get:
       tags: [discovery]
-      summary: Danh sách ứng viên để lướt
+      summary: Danh sách Candidate để Swipe
+      description: |
+        Chỉ gồm Candidate thoả Preference của cả hai bên (tuổi, Gender, khoảng cách tối đa),
+        chưa từng bị người xem Swipe, không bị Block, không Pause/Suspension/xoá, và có ít nhất
+        một Photo cùng Location hiện tại. Người xem phải có Photo và Location mới xem được Discover.
+        Profile đang Pause vẫn xem được Discover nhưng không tạo Swipe được.
       operationId: discover
       security:
         - bearerAuth: []
@@ -135,19 +381,30 @@ paths:
             default: 20
       responses:
         "200":
-          description: Ứng viên đã lọc theo preference và block
+          description: Danh sách Candidate
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: "#/components/schemas/DiscoverCandidate"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Profile chưa có Photo hoặc Location để dùng Discover
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 
-  /likes:
+  /swipes:
     post:
-      tags: [matches]
-      summary: Like hoặc pass một hồ sơ
-      operationId: createLike
+      tags: [swipes]
+      summary: Like hoặc Pass một Profile
+      description: |
+        Tạo Swipe một lần và vĩnh viễn cho cặp (người swipe → mục tiêu). Không thể đổi ý;
+        Like thứ hai trên cặp đã Like nhau sẽ tạo Match và phát sự kiện WebSocket `match.created`.
+      operationId: createSwipe
       security:
         - bearerAuth: []
       requestBody:
@@ -155,31 +412,79 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/LikeRequest"
+              $ref: "#/components/schemas/SwipeRequest"
       responses:
         "200":
-          description: Kết quả like
+          description: Kết quả Swipe
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/LikeResult"
+                $ref: "#/components/schemas/SwipeResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Profile đang Pause, bị Block hoặc không được phép Swipe
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Đã Swipe Profile này rồi, hoặc Profile chưa đủ điều kiện Discover
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
 
   /matches:
     get:
       tags: [matches]
-      summary: Danh sách match của tôi
+      summary: Danh sách Match đang hoạt động của tôi
       operationId: listMatches
       security:
         - bearerAuth: []
       responses:
         "200":
-          description: Các match đang hoạt động
+          description: Các Match đang hoạt động
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: "#/components/schemas/Match"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /matches/{matchId}:
+    parameters:
+      - name: matchId
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      tags: [matches]
+      summary: Unmatch
+      description: |
+        Kết thúc Match ngay lập tức; bên kia không được thông báo, Match biến mất khỏi cả hai,
+        lịch sử không còn truy cập được và không thể hoàn tác/khôi phục.
+      operationId: unmatch
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Đã Unmatch
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Không thuộc Match này
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /matches/{matchId}/messages:
     parameters:
@@ -190,7 +495,8 @@ paths:
           type: string
     get:
       tags: [matches]
-      summary: Tin nhắn trong một match
+      summary: Tin nhắn trong một Match
+      description: Chỉ trả được khi Match đang hoạt động và hai bên không bị Block.
       operationId: listMessages
       security:
         - bearerAuth: []
@@ -216,15 +522,20 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Message"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          description: Không thuộc match này
+          description: Không thuộc Match, Match đã kết thúc hoặc bị Block
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/NotFound"
     post:
       tags: [matches]
       summary: Gửi tin nhắn
+      description: Message bất biến; không sửa và không thu hồi. Phát sự kiện WebSocket `message.created`.
       operationId: sendMessage
       security:
         - bearerAuth: []
@@ -241,18 +552,80 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Message"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          description: Bị block hoặc không thuộc match
+          description: Match đã kết thúc, bị Block hoặc không thuộc Match
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /matches/{matchId}/read:
+    parameters:
+      - name: matchId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [matches]
+      summary: Đánh dấu đã đọc
+      description: |
+        Đặt Read receipt cho mọi Message của bên kia tới `upToMessageId` (bao gồm) và phát
+        sự kiện WebSocket `message.read` cho người gửi. Idempotent.
+      operationId: markMessagesRead
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReadRequest"
+      responses:
+        "204":
+          description: Đã đánh dấu đã đọc
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Không thuộc Match hoặc Match đã kết thúc
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /blocks:
+    get:
+      tags: [safety]
+      summary: Danh sách Profile tôi đã Block
+      operationId: listBlocks
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Các Block do tôi khởi tạo
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BlockEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
     post:
       tags: [safety]
-      summary: Block một người dùng
-      operationId: blockUser
+      summary: Block một Profile
+      description: |
+        Block có hiệu lực hai chiều: ngăn Discover/Swipe/Message giữa hai bên và kết thúc
+        Match đang có. Bên bị Block không được thông báo; chỉ bên khởi tạo mới Unblock được.
+      operationId: blockProfile
       security:
         - bearerAuth: []
       requestBody:
@@ -263,7 +636,484 @@ paths:
               $ref: "#/components/schemas/BlockRequest"
       responses:
         "204":
-          description: Đã block
+          description: Đã Block
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /blocks/{targetProfileId}:
+    parameters:
+      - name: targetProfileId
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      tags: [safety]
+      summary: Unblock
+      description: |
+        Chỉ bên khởi tạo Block được gọi. Không khôi phục Match cũ và không xoá lịch sử Swipe;
+        nếu hai bên chưa từng Swipe nhau thì có thể xuất hiện lại trong Discover khi hợp gu.
+      operationId: unblockProfile
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Đã Unblock
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Không phải bên khởi tạo Block
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /reports:
+    post:
+      tags: [safety]
+      summary: Report một Profile
+      description: |
+        Report nhắm vào Profile, kèm lý do và mô tả tuỳ chọn; mỗi cặp tối đa một Report.
+        Report không tự động Block, không tự khoá và không thông báo cho bên bị Report;
+        Admin (Moderator/Super admin) xử lý trên web admin.
+      operationId: createReport
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReportRequest"
+      responses:
+        "201":
+          description: Đã ghi nhận Report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Report"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Đã Report Profile này rồi
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  # ---------------------------------------------------------------------------
+  # Admin API (web admin)
+  # ---------------------------------------------------------------------------
+
+  /admin/auth/login:
+    post:
+      tags: [admin]
+      summary: Đăng nhập Admin
+      description: Tạo Session riêng cho Admin (token dùng security scheme adminAuth).
+      operationId: adminLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminLoginRequest"
+      responses:
+        "200":
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAuthTokens"
+        "401":
+          description: Sai thông tin đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "403":
+          description: Admin đã bị vô hiệu
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /admin/auth/refresh:
+    post:
+      tags: [admin]
+      summary: Làm mới token Admin
+      description: Xoay vòng refresh token y như Session người dùng; dùng lại token cũ thu hồi cả Session.
+      operationId: adminRefreshTokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: Token mới
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAuthTokens"
+        "401":
+          description: Refresh token không hợp lệ, hết hạn hoặc đã bị thu hồi
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /admin/auth/logout:
+    post:
+      tags: [admin]
+      summary: Đăng xuất Admin
+      description: Thu hồi Session Admin hiện tại.
+      operationId: adminLogout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "204":
+          description: Đã thu hồi Session
+
+  /admin/reports:
+    get:
+      tags: [admin]
+      summary: Hàng đợi Report
+      operationId: adminListReports
+      security:
+        - adminAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/ReportStatus"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        "200":
+          description: Danh sách Report
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Report"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /admin/reports/{reportId}:
+    parameters:
+      - name: reportId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [admin]
+      summary: Chi tiết Report
+      operationId: adminGetReport
+      security:
+        - adminAuth: []
+      responses:
+        "200":
+          description: Chi tiết Report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Report"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [admin]
+      summary: Đóng Report
+      description: |
+        Chuyển Report từ open sang actioned hoặc dismissed; lưu người quyết định và thời điểm.
+        Suspend bên bị Report là hành động tách biệt (gọi endpoint suspend riêng).
+      operationId: adminResolveReport
+      security:
+        - adminAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReportResolutionRequest"
+      responses:
+        "200":
+          description: Report sau khi đóng
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Report"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Report đã được đóng trước đó
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /admin/accounts:
+    get:
+      tags: [admin]
+      summary: Tra cứu Account/Profile
+      description: Tìm theo email hoặc accountId.
+      operationId: adminSearchAccounts
+      security:
+        - adminAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Email hoặc accountId
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Kết quả tra cứu
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdminAccountSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /admin/accounts/{accountId}:
+    parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [admin]
+      summary: Chi tiết Account/Profile
+      operationId: adminGetAccount
+      security:
+        - adminAuth: []
+      responses:
+        "200":
+          description: Chi tiết Account kèm Profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAccountDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /admin/accounts/{accountId}/suspend:
+    parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [admin]
+      summary: Suspend Account
+      description: |
+        Account không thể đăng nhập, mọi Session bị thu hồi, Profile biến mất khỏi Discover
+        và không nhận Swipe, mọi Match đang có bị kết thúc.
+      operationId: adminSuspendAccount
+      security:
+        - adminAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SuspendRequest"
+      responses:
+        "200":
+          description: Account sau khi Suspend
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAccountSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Account đã bị Suspend hoặc đã xoá
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /admin/accounts/{accountId}/unsuspend:
+    parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [admin]
+      summary: Unsuspend Account
+      description: |
+        Gỡ Suspension: Account đăng nhập và hoạt động bình thường trở lại, nhưng Match cũ
+        không khôi phục và lịch sử Swipe giữ nguyên.
+      operationId: adminUnsuspendAccount
+      security:
+        - adminAuth: []
+      responses:
+        "200":
+          description: Account sau khi Unsuspend
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminAccountSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Account không ở trạng thái Suspension
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /admin/admins:
+    get:
+      tags: [admin]
+      summary: Danh sách Admin (Super admin)
+      operationId: adminListAdmins
+      security:
+        - adminAuth: []
+      responses:
+        "200":
+          description: Danh sách Admin
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AdminSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Chỉ Super admin được phép
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+    post:
+      tags: [admin]
+      summary: Tạo Admin (Super admin)
+      operationId: adminCreateAdmin
+      security:
+        - adminAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminCreateRequest"
+      responses:
+        "201":
+          description: Đã tạo Admin
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Chỉ Super admin được phép
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "409":
+          description: Email Admin đã tồn tại
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+
+  /admin/admins/{adminId}:
+    parameters:
+      - name: adminId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      tags: [admin]
+      summary: Đổi vai trò hoặc vô hiệu Admin (Super admin)
+      description: |
+        Vô hiệu Admin thu hồi ngay mọi Session của họ. Super admin không thể tự vô hiệu chính mình.
+      operationId: adminUpdateAdmin
+      security:
+        - adminAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminUpdateRequest"
+      responses:
+        "200":
+          description: Admin sau cập nhật
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Chỉ Super admin được phép
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Không thể tự vô hiệu chính mình
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
 
 components:
   securitySchemes:
@@ -271,6 +1121,32 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: Access token của Account người dùng (mobile Android).
+    adminAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token của Admin (web admin), tách biệt hoàn toàn với bearerAuth.
+
+  responses:
+    Unauthorized:
+      description: Thiếu hoặc sai access token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: Không tìm thấy tài nguyên
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    ValidationFailed:
+      description: Dữ liệu đầu vào không hợp lệ
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
 
   schemas:
     Health:
@@ -280,201 +1156,6 @@ components:
         status:
           type: string
           examples: [ok]
-
-    RegisterRequest:
-      type: object
-      required: [email, password, birthDate, displayName]
-      properties:
-        email:
-          type: string
-          format: email
-        password:
-          type: string
-          minLength: 8
-        birthDate:
-          type: string
-          format: date
-          description: Phải đủ 18 tuổi (age gate)
-        displayName:
-          type: string
-          minLength: 2
-          maxLength: 40
-
-    LoginRequest:
-      type: object
-      required: [email, password]
-      properties:
-        email:
-          type: string
-          format: email
-        password:
-          type: string
-
-    AuthTokens:
-      type: object
-      required: [accessToken, refreshToken, userId]
-      properties:
-        accessToken:
-          type: string
-        refreshToken:
-          type: string
-        userId:
-          type: string
-
-    Profile:
-      type: object
-      required: [id, displayName, birthDate, photos, preferences]
-      properties:
-        id:
-          type: string
-        displayName:
-          type: string
-        bio:
-          type: string
-          maxLength: 500
-        birthDate:
-          type: string
-          format: date
-        photos:
-          type: array
-          maxItems: 6
-          items:
-            type: string
-            format: uri
-        preferences:
-          $ref: "#/components/schemas/Preferences"
-
-    ProfileUpdate:
-      type: object
-      properties:
-        displayName:
-          type: string
-          minLength: 2
-          maxLength: 40
-        bio:
-          type: string
-          maxLength: 500
-        photos:
-          type: array
-          maxItems: 6
-          items:
-            type: string
-            format: uri
-        preferences:
-          $ref: "#/components/schemas/Preferences"
-
-    Preferences:
-      type: object
-      properties:
-        minAge:
-          type: integer
-          minimum: 18
-          maximum: 99
-        maxAge:
-          type: integer
-          minimum: 18
-          maximum: 99
-        maxDistanceKm:
-          type: integer
-          minimum: 1
-          maximum: 500
-        showMe:
-          type: string
-          enum: [women, men, everyone]
-
-    DiscoverCandidate:
-      type: object
-      required: [id, displayName, age, photos]
-      properties:
-        id:
-          type: string
-        displayName:
-          type: string
-        age:
-          type: integer
-        distanceKm:
-          type: number
-        bio:
-          type: string
-        photos:
-          type: array
-          items:
-            type: string
-            format: uri
-
-    LikeRequest:
-      type: object
-      required: [targetUserId, action]
-      properties:
-        targetUserId:
-          type: string
-        action:
-          type: string
-          enum: [like, pass]
-
-    LikeResult:
-      type: object
-      required: [matched]
-      properties:
-        matched:
-          type: boolean
-        matchId:
-          type: string
-          nullable: true
-
-    Match:
-      type: object
-      required: [id, otherUser, createdAt]
-      properties:
-        id:
-          type: string
-        otherUser:
-          $ref: "#/components/schemas/DiscoverCandidate"
-        createdAt:
-          type: string
-          format: date-time
-        lastMessage:
-          $ref: "#/components/schemas/Message"
-
-    Message:
-      type: object
-      required: [id, matchId, senderId, body, sentAt]
-      properties:
-        id:
-          type: string
-        matchId:
-          type: string
-        senderId:
-          type: string
-        body:
-          type: string
-          maxLength: 2000
-        sentAt:
-          type: string
-          format: date-time
-        readAt:
-          type: string
-          format: date-time
-          nullable: true
-
-    SendMessageRequest:
-      type: object
-      required: [body]
-      properties:
-        body:
-          type: string
-          minLength: 1
-          maxLength: 2000
-
-    BlockRequest:
-      type: object
-      required: [targetUserId]
-      properties:
-        targetUserId:
-          type: string
-        reason:
-          type: string
-          maxLength: 200
 
     Problem:
       type: object
@@ -488,3 +1169,582 @@ components:
         details:
           type: object
           additionalProperties: true
+
+    Gender:
+      type: string
+      enum: [woman, man, nonbinary]
+
+    RegisterRequest:
+      type: object
+      required: [email, password, birthDate, displayName, gender]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+        birthDate:
+          type: string
+          format: date
+          description: Phải đủ 18 tuổi tại thời điểm đăng ký (age gate); bất biến sau khi đăng ký.
+        displayName:
+          type: string
+          minLength: 2
+          maxLength: 40
+        gender:
+          $ref: "#/components/schemas/Gender"
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+
+    AuthTokens:
+      type: object
+      required: [accessToken, refreshToken, accountId]
+      properties:
+        accessToken:
+          type: string
+          description: JWT ngắn hạn (~15 phút).
+        refreshToken:
+          type: string
+          description: Token opaque xoay vòng mỗi lần refresh; TTL 30 ngày.
+        accountId:
+          type: string
+          description: Định danh dùng chung của Account và Profile (quan hệ 1:1).
+
+    Profile:
+      type: object
+      required: [id, displayName, gender, birthDate, photos, preferences, paused, hasLocation]
+      properties:
+        id:
+          type: string
+          description: Cùng giá trị với accountId.
+        displayName:
+          type: string
+          minLength: 2
+          maxLength: 40
+        bio:
+          type: string
+          maxLength: 500
+        gender:
+          $ref: "#/components/schemas/Gender"
+        birthDate:
+          type: string
+          format: date
+          description: Chỉ trả cho chính chủ; bất biến sau khi đăng ký.
+        photos:
+          type: array
+          maxItems: 6
+          items:
+            $ref: "#/components/schemas/Photo"
+        preferences:
+          $ref: "#/components/schemas/Preferences"
+        paused:
+          type: boolean
+          description: true khi Profile đang Pause.
+        hasLocation:
+          type: boolean
+          description: true khi Profile đã có Location hiện tại (toạ độ thô không trả ra).
+
+    ProfileUpdate:
+      type: object
+      properties:
+        displayName:
+          type: string
+          minLength: 2
+          maxLength: 40
+        bio:
+          type: string
+          maxLength: 500
+        gender:
+          $ref: "#/components/schemas/Gender"
+        preferences:
+          $ref: "#/components/schemas/Preferences"
+
+    Preferences:
+      type: object
+      required: [minAge, maxAge, maxDistanceKm, preferredGenders]
+      description: Bắt buộc minAge <= maxAge; mọi giá trị trong miền hợp lệ.
+      properties:
+        minAge:
+          type: integer
+          minimum: 18
+          maximum: 99
+          default: 18
+        maxAge:
+          type: integer
+          minimum: 18
+          maximum: 99
+          default: 99
+        maxDistanceKm:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
+        preferredGenders:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/Gender"
+          default: [woman, man, nonbinary]
+
+    Photo:
+      type: object
+      required: [id, url]
+      properties:
+        id:
+          type: string
+        url:
+          type: string
+          format: uri
+
+    PhotoList:
+      type: object
+      required: [photos]
+      properties:
+        photos:
+          type: array
+          maxItems: 6
+          items:
+            $ref: "#/components/schemas/Photo"
+
+    PhotoOrderRequest:
+      type: object
+      required: [photoIds]
+      properties:
+        photoIds:
+          type: array
+          minItems: 1
+          maxItems: 6
+          uniqueItems: true
+          items:
+            type: string
+          description: Phải là hoán vị của toàn bộ Photo hiện có; phần tử đầu là ảnh chính.
+
+    LocationRequest:
+      type: object
+      required: [latitude, longitude]
+      properties:
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+
+    DiscoverCandidate:
+      type: object
+      required: [id, displayName, age, gender, photos, distanceKm]
+      properties:
+        id:
+          type: string
+        displayName:
+          type: string
+        age:
+          type: integer
+          description: Age suy ra từ birthDate tại thời điểm đọc.
+        gender:
+          $ref: "#/components/schemas/Gender"
+        bio:
+          type: string
+        photos:
+          type: array
+          maxItems: 6
+          items:
+            $ref: "#/components/schemas/Photo"
+        distanceKm:
+          type: number
+          minimum: 0
+          description: Distance đã làm tròn tới 1 km.
+
+    SwipeRequest:
+      type: object
+      required: [targetProfileId, action]
+      properties:
+        targetProfileId:
+          type: string
+        action:
+          type: string
+          enum: [like, pass]
+
+    SwipeResult:
+      type: object
+      required: [matched]
+      properties:
+        matched:
+          type: boolean
+        matchId:
+          type: [string, "null"]
+          description: Có giá trị khi Swipe này tạo Match.
+
+    Match:
+      type: object
+      required: [id, otherProfile, createdAt]
+      properties:
+        id:
+          type: string
+        otherProfile:
+          $ref: "#/components/schemas/DiscoverCandidate"
+        createdAt:
+          type: string
+          format: date-time
+        lastMessage:
+          anyOf:
+            - $ref: "#/components/schemas/Message"
+            - type: "null"
+
+    Message:
+      type: object
+      required: [id, matchId, senderProfileId, body, sentAt]
+      properties:
+        id:
+          type: string
+        matchId:
+          type: string
+        senderProfileId:
+          type: string
+        body:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        sentAt:
+          type: string
+          format: date-time
+        readAt:
+          type: [string, "null"]
+          format: date-time
+          description: Read receipt của người nhận; null nếu chưa đọc.
+
+    SendMessageRequest:
+      type: object
+      required: [body]
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 2000
+
+    ReadRequest:
+      type: object
+      required: [upToMessageId]
+      properties:
+        upToMessageId:
+          type: string
+          description: Message cuối cùng trong Match mà người nhận đã đọc.
+
+    BlockRequest:
+      type: object
+      required: [targetProfileId]
+      properties:
+        targetProfileId:
+          type: string
+        reason:
+          type: string
+          maxLength: 200
+
+    BlockEntry:
+      type: object
+      required: [profileId, displayName, blockedAt]
+      properties:
+        profileId:
+          type: string
+        displayName:
+          type: string
+        blockedAt:
+          type: string
+          format: date-time
+
+    ReportCategory:
+      type: string
+      enum: [harassment, fake_profile, inappropriate_photos, spam, underage, other]
+
+    ReportStatus:
+      type: string
+      enum: [open, actioned, dismissed]
+
+    ReportRequest:
+      type: object
+      required: [targetProfileId, category]
+      properties:
+        targetProfileId:
+          type: string
+        category:
+          $ref: "#/components/schemas/ReportCategory"
+        description:
+          type: string
+          maxLength: 1000
+
+    Report:
+      type: object
+      required: [id, reporterProfileId, targetProfileId, category, status, createdAt]
+      properties:
+        id:
+          type: string
+        reporterProfileId:
+          type: string
+        targetProfileId:
+          type: string
+        category:
+          $ref: "#/components/schemas/ReportCategory"
+        description:
+          type: string
+        status:
+          $ref: "#/components/schemas/ReportStatus"
+        createdAt:
+          type: string
+          format: date-time
+        resolvedAt:
+          type: [string, "null"]
+          format: date-time
+        resolvedByAdminId:
+          type: [string, "null"]
+
+    ReportResolutionRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [actioned, dismissed]
+
+    AdminRole:
+      type: string
+      enum: [moderator, super_admin]
+
+    AdminLoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+
+    AdminAuthTokens:
+      type: object
+      required: [accessToken, refreshToken, adminId, role]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        adminId:
+          type: string
+        role:
+          $ref: "#/components/schemas/AdminRole"
+
+    AdminSummary:
+      type: object
+      required: [id, email, role, disabled, createdAt]
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: "#/components/schemas/AdminRole"
+        disabled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    AdminCreateRequest:
+      type: object
+      required: [email, password, role]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+        role:
+          $ref: "#/components/schemas/AdminRole"
+
+    AdminUpdateRequest:
+      type: object
+      properties:
+        role:
+          $ref: "#/components/schemas/AdminRole"
+        disabled:
+          type: boolean
+
+    AccountStatus:
+      type: string
+      enum: [active, suspended, deleted]
+
+    AdminAccountSummary:
+      type: object
+      required: [accountId, email, status, displayName, createdAt]
+      properties:
+        accountId:
+          type: string
+        email:
+          type: string
+          format: email
+        status:
+          $ref: "#/components/schemas/AccountStatus"
+        displayName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    AdminAccountDetail:
+      type: object
+      required: [accountId, email, status, displayName, createdAt, profile]
+      properties:
+        accountId:
+          type: string
+        email:
+          type: string
+          format: email
+        status:
+          $ref: "#/components/schemas/AccountStatus"
+        displayName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        profile:
+          $ref: "#/components/schemas/Profile"
+        suspendedAt:
+          type: [string, "null"]
+          format: date-time
+        suspendedReason:
+          type: [string, "null"]
+
+    SuspendRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+
+  # ---------------------------------------------------------------------------
+  # WebSocket schemas (dùng bởi x-websocket)
+  # ---------------------------------------------------------------------------
+
+    WsMessageCreatedEvent:
+      type: object
+      required: [type, matchId, message]
+      properties:
+        type:
+          type: string
+          enum: [message.created]
+        matchId:
+          type: string
+        message:
+          $ref: "#/components/schemas/Message"
+
+    WsMessageReadEvent:
+      type: object
+      required: [type, matchId, readerProfileId, messageIds, readAt]
+      properties:
+        type:
+          type: string
+          enum: [message.read]
+        matchId:
+          type: string
+        readerProfileId:
+          type: string
+        messageIds:
+          type: array
+          items:
+            type: string
+        readAt:
+          type: string
+          format: date-time
+
+    WsMatchCreatedEvent:
+      type: object
+      required: [type, match]
+      properties:
+        type:
+          type: string
+          enum: [match.created]
+        match:
+          $ref: "#/components/schemas/Match"
+
+    WsTypingUpdatedEvent:
+      type: object
+      required: [type, matchId, profileId, isTyping]
+      properties:
+        type:
+          type: string
+          enum: [typing.updated]
+        matchId:
+          type: string
+        profileId:
+          type: string
+        isTyping:
+          type: boolean
+
+    WsPresenceUpdatedEvent:
+      type: object
+      required: [type, profileId, online]
+      properties:
+        type:
+          type: string
+          enum: [presence.updated]
+        profileId:
+          type: string
+        online:
+          type: boolean
+
+    WsServerEvent:
+      oneOf:
+        - $ref: "#/components/schemas/WsMessageCreatedEvent"
+        - $ref: "#/components/schemas/WsMessageReadEvent"
+        - $ref: "#/components/schemas/WsMatchCreatedEvent"
+        - $ref: "#/components/schemas/WsTypingUpdatedEvent"
+        - $ref: "#/components/schemas/WsPresenceUpdatedEvent"
+
+    WsTypingSetEvent:
+      type: object
+      required: [type, matchId, isTyping]
+      properties:
+        type:
+          type: string
+          enum: [typing.set]
+        matchId:
+          type: string
+        isTyping:
+          type: boolean
+
+x-websocket:
+  url: ws://localhost:8080/ws
+  auth:
+    description: Gửi kèm access token của Account người dùng khi mở kết nối (Authorization Bearer).
+  serverEvents:
+    description: Sự kiện server đẩy xuống client (mobile Android).
+    schema:
+      $ref: "#/components/schemas/WsServerEvent"
+  clientEvents:
+    description: Sự kiện client gửi lên server.
+    schema:
+      $ref: "#/components/schemas/WsTypingSetEvent"
+  privacy: |
+    Presence chỉ gửi cho những Profile trong cùng Match đang hoạt động; không có last seen.
+    Typing indicator chỉ trong Match đang hoạt động và tự hết hạn từ phía server.
+    Mọi thay đổi vẫn ghi DB trước khi phát sự kiện; client offline đồng bộ lại qua REST.

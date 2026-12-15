@@ -1,0 +1,107 @@
+.button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  padding: 0 var(--space-xl);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  font-family: var(--font-family-web);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+  letter-spacing: var(--font-tracking-tight);
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    transform var(--motion-duration-fast) var(--motion-easing-standard),
+    background-color var(--motion-duration-fast) var(--motion-easing-standard),
+    border-color var(--motion-duration-fast) var(--motion-easing-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-easing-standard);
+}
+
+.button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.primary {
+  background: linear-gradient(
+    135deg,
+    var(--color-primary),
+    var(--color-primary-hover)
+  );
+  border-color: var(--glass-thin-border);
+  color: var(--color-text-on-primary);
+  box-shadow:
+    inset 0 1px 0 var(--glass-thin-highlight),
+    var(--shadow-md);
+}
+
+.primary:hover:not(:disabled) {
+  background: linear-gradient(
+    135deg,
+    var(--color-primary-hover),
+    var(--color-primary)
+  );
+}
+
+.secondary {
+  background: var(--glass-thin-fill);
+  border-color: var(--glass-thin-border);
+  color: var(--color-text);
+  -webkit-backdrop-filter: blur(var(--glass-thin-blur))
+    saturate(var(--glass-thin-saturate));
+  backdrop-filter: blur(var(--glass-thin-blur))
+    saturate(var(--glass-thin-saturate));
+  box-shadow:
+    inset 0 1px 0 var(--glass-thin-highlight),
+    var(--glass-thin-shadow);
+}
+
+.secondary:hover:not(:disabled) {
+  background: var(--glass-regular-fill);
+}
+
+.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-text);
+}
+
+.ghost:hover:not(:disabled) {
+  background: var(--glass-thin-fill);
+  border-color: var(--glass-thin-border);
+}
+
+@supports not (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
+  .secondary {
+    background: var(--color-surface);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .secondary {
+    background: var(--color-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button {
+    transition: none;
+  }
+
+  .button:active:not(:disabled) {
+    transform: none;
+  }
+}

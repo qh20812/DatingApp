@@ -1,0 +1,28 @@
+.background {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: var(--color-bg-subtle);
+  background-image:
+    radial-gradient(
+      60% 60% at 12% 10%,
+      var(--color-bg-gradient-pink),
+      transparent 70%
+    ),
+    radial-gradient(
+      55% 55% at 88% 6%,
+      var(--color-bg-gradient-violet),
+      transparent 70%
+    ),
+    radial-gradient(
+      65% 65% at 50% 100%,
+      var(--color-bg-gradient-blue),
+      transparent 70%
+    );
+}
+
+.subtle {
+  opacity: 0.55;
+}
